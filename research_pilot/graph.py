@@ -29,7 +29,7 @@ Result = TypeVar("Result")
 MAX_SOURCES = 8
 PAGE_CHARACTERS = 2_000
 MIN_OUTPUT_TOKENS = 300
-MAX_OUTPUT_TOKENS = 2_400
+MAX_OUTPUT_TOKENS = 4_096
 
 
 def _within_deadline(deadline: float, work: Callable[[], Awaitable[Result]]) -> Result:

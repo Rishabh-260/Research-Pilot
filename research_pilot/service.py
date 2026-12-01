@@ -13,7 +13,14 @@ from langgraph.types import Command
 
 from .graph import build_graph
 from .models import Draft, ResearchRequest, ReviewDecision, RunReport, RunState
-from .providers import ModelClient, OpenAIModel, SearchClient, TavilySearch
+from .providers import (
+    GEMINI_NEON,
+    GeminiModel,
+    ModelClient,
+    OpenAIModel,
+    SearchClient,
+    TavilySearch,
+)
 
 
 class RunError(ValueError):
@@ -28,11 +35,17 @@ class ResearchPilot:
 
     @classmethod
     def from_env(cls) -> "ResearchPilot":
+        model_name = os.getenv("RESEARCH_PILOT_MODEL") or GEMINI_NEON
+        model: ModelClient = (
+            GeminiModel(model_name)
+            if model_name.removeprefix("models/").startswith("gemini-")
+            else OpenAIModel(model_name)
+        )
         return cls(
             Path(
                 os.getenv("RESEARCH_PILOT_DB") or ".research_pilot/checkpoints.sqlite3"
             ),
-            OpenAIModel(os.getenv("RESEARCH_PILOT_MODEL") or "gpt-4o-mini"),
+            model,
             TavilySearch(),
         )
 

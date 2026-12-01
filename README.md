@@ -9,10 +9,12 @@ Use Python 3.11 or newer. In PowerShell, from the project directory, run the fol
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Set `OPENAI_API_KEY` and `TAVILY_API_KEY` in `.env`. `RESEARCH_PILOT_MODEL` defaults to `gpt-4o-mini`. A replacement model must support OpenAI Chat Completions with strict JSON Schema output. `RESEARCH_PILOT_DB` sets the SQLite checkpoint file.
+Set `GEMINI_API_KEY` and `TAVILY_API_KEY` in `.env`. `RESEARCH_PILOT_MODEL` defaults to `gemini-4-neon`. Gemini 4 Neon requires a paid-tier Gemini API project. If you already have a `.env` from the OpenAI setup, add `GEMINI_API_KEY` and change `RESEARCH_PILOT_MODEL` to `gemini-4-neon`. `RESEARCH_PILOT_DB` sets the SQLite checkpoint file.
+
+The app uses low thinking for Gemini 4 Neon and counts both thinking and generated text against the call's output limit. Other Gemini models must support JSON Schema structured output. Existing OpenAI configurations still use `OPENAI_API_KEY` with their explicit OpenAI model ID.
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
@@ -44,6 +46,8 @@ Tests use mocked LLM and Tavily clients so they run without API keys or internet
 
 ## API references
 
+- [Gemini 4 Neon](https://aistudio.google.com/docs/whats-new-gemini-4-neon)
+- [Gemini GenerateContent API](https://aistudio.google.com/api-reference/generate-content)
 - [LangGraph interrupts and resume](https://docs.langchain.com/oss/python/langgraph/interrupts)
 - [Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search)
 - [Tavily Extract](https://docs.tavily.com/documentation/api-reference/endpoint/extract)

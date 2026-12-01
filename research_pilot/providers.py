@@ -10,6 +10,7 @@ from pydantic import HttpUrl, ValidationError
 from .models import StructuredOutput
 
 Output = TypeVar("Output", bound=StructuredOutput)
+GEMINI_NEON = "gemini-4-neon"
 
 
 class ProviderError(RuntimeError):
@@ -66,6 +67,94 @@ class SearchClient(Protocol):
     async def fetch(self, hits: list[SearchHit]) -> dict[str, str]: ...
 
 
+class GeminiModel:
+    def __init__(self, model: str = GEMINI_NEON) -> None:
+        self.model = model.removeprefix("models/")
+
+    async def generate(
+        self, prompt: ModelPrompt[Output], max_completion_tokens: int
+    ) -> ModelReply[Output]:
+        key = os.getenv("GEMINI_API_KEY")
+        if not key:
+            raise ProviderError(
+                "Set GEMINI_API_KEY in .env to run the research agents."
+            )
+
+        config = {
+            "maxOutputTokens": max_completion_tokens,
+            "responseFormat": {
+                "text": {
+                    "mimeType": "APPLICATION_JSON",
+                    "schema": prompt.output.model_json_schema(),
+                },
+            },
+        }
+        if self.model == GEMINI_NEON:
+            config["thinkingConfig"] = {"thinkingLevel": "LOW"}
+
+        try:
+            async with httpx.AsyncClient(
+                base_url="https://generativelanguage.googleapis.com", timeout=300
+            ) as client:
+                response = await client.post(
+                    f"/v1beta/models/{self.model}:generateContent",
+                    headers={"x-goog-api-key": key},
+                    json={
+                        "systemInstruction": {"parts": [{"text": prompt.instructions}]},
+                        "contents": [
+                            {"role": "user", "parts": [{"text": prompt.data}]}
+                        ],
+                        "generationConfig": config,
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            message = f"Gemini returned HTTP {status}."
+            if status in (401, 403) and self.model == GEMINI_NEON:
+                message += " Check that GEMINI_API_KEY belongs to a paid-tier Gemini API project."
+            raise ProviderError(message) from exc
+        except (httpx.RequestError, ValueError) as exc:
+            raise ProviderError("Gemini did not return a usable response.") from exc
+
+        if not isinstance(data, dict):
+            raise ProviderError("Gemini returned an unexpected response format.")
+        usage = data.get("usageMetadata")
+        total = usage.get("totalTokenCount") if isinstance(usage, dict) else None
+        tokens = total if type(total) is int and total >= 0 else None
+        candidates = data.get("candidates")
+        if (
+            not isinstance(candidates, list)
+            or not candidates
+            or not isinstance(candidates[0], dict)
+        ):
+            return ModelReply(None, tokens, "Gemini returned no response candidate.")
+
+        candidate = candidates[0]
+        if candidate.get("finishReason") == "MAX_TOKENS":
+            return ModelReply(
+                None, tokens, "The response reached its output token limit."
+            )
+        if candidate.get("finishReason") != "STOP":
+            return ModelReply(
+                None, tokens, "Gemini did not complete a structured response."
+            )
+
+        content = candidate.get("content")
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if not isinstance(parts, list):
+            return ModelReply(None, tokens, "Gemini returned no response text.")
+        output = "".join(
+            part["text"]
+            for part in parts
+            if isinstance(part, dict)
+            and isinstance(part.get("text"), str)
+            and not part.get("thought")
+        )
+        return _parse_output(prompt, output, tokens)
+
+
 class OpenAIModel:
     def __init__(self, model: str = "gpt-4o-mini") -> None:
         self.model = model
@@ -106,14 +195,16 @@ class OpenAIModel:
             return ModelReply(
                 None, tokens, "The model declined to produce structured output."
             )
-        try:
-            return ModelReply(
-                prompt.output.model_validate_json(choice.message.content), tokens
-            )
-        except ValidationError:
-            return ModelReply(
-                None, tokens, "The response did not match the output schema."
-            )
+        return _parse_output(prompt, choice.message.content, tokens)
+
+
+def _parse_output(
+    prompt: ModelPrompt[Output], output: str, tokens: int | None
+) -> ModelReply[Output]:
+    try:
+        return ModelReply(prompt.output.model_validate_json(output), tokens)
+    except ValidationError:
+        return ModelReply(None, tokens, "The response did not match the output schema.")
 
 
 class TavilySearch:
